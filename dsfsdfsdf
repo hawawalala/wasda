@@ -1,58 +1,44 @@
 --[[
-	SNOW BLASTER v2 (Deep snow server) - PC + mobile
-	Equip your shovel. Then:
-	  PC:     hold F (aims at your mouse)
-	  Mobile: hold the big BLAST button (aims at the crosshair in the middle)
-	BIG = the game's big drop. SPEED - / + changes drops per second.
-	1 snow per drop. getgenv().SnowBlaster.Destroy() to remove.
+	AUTO-FIRE (Deep snow server) - PC + mobile
+	Works with any weapon tool: Snowball, Simple/Mega/Diamond cannon.
+	Equip it, then:
+	  PC:     hold left mouse
+	  Mobile: hold the FIRE button
+	- / + changes shots per second. The server still has the last word:
+	cannons have a server cooldown (~0.57 s), Snowball barely has one.
+	getgenv().AutoFire.Destroy() to remove.
 ]]
-local SPEED = 100              -- drops per second (server queue handles ~650/s)
-local SPEEDS = {20, 50, 100, 200, 400}
-local KEY = Enum.KeyCode.F
+local SPEED = 20
+local SPEEDS = {10, 20, 30, 60}
 
 local Players = game:GetService("Players")
 local UIS = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
 local plr = Players.LocalPlayer
-local mouse = plr:GetMouse()
-local Place = game:GetService("ReplicatedStorage"):WaitForChild("Place")
-local camera = workspace.CurrentCamera
 
 local ENV = (getgenv and getgenv()) or _G
-if ENV.SnowBlaster then pcall(ENV.SnowBlaster.Destroy) end
-local B = {big = false, touchHeld = false}
-ENV.SnowBlaster = B
-local mobile = UIS.TouchEnabled and not UIS.KeyboardEnabled
+if ENV.CannonAuto then pcall(ENV.CannonAuto.Destroy) end
+if ENV.AutoFire then pcall(ENV.AutoFire.Destroy) end
+local A = {mouseHeld = false, btnHeld = false}
+ENV.AutoFire = A
 
-local function heldShovel()
+local function weapon()
 	local c = plr.Character
 	if not c then return end
 	for _, t in ipairs(c:GetChildren()) do
-		if t:IsA("Tool") and t:HasTag("Shovel") then return t end
+		if t:IsA("Tool") and (t:HasTag("Weapon") or t:HasTag("Cannon") or t.Name:lower():find("snowball") or t.Name:lower():find("cannon")) then
+			return t
+		end
 	end
 end
 
-local function aimPoint()
-	if not B.touchHeld then return mouse.Hit.Position end
-	-- mobile: ray from the middle of the screen
-	local vp = camera.ViewportSize
-	local ray = camera:ViewportPointToRay(vp.X / 2, vp.Y / 2)
-	local p = RaycastParams.new()
-	p.FilterDescendantsInstances = {plr.Character}
-	local r = workspace:Raycast(ray.Origin, ray.Direction * 1000, p)
-	return r and r.Position or (ray.Origin + ray.Direction * 200)
-end
-
-----------------------------------------------------------------
--- GUI
-----------------------------------------------------------------
 local function make(class, props, parent)
 	local o = Instance.new(class)
 	for k, v in pairs(props) do o[k] = v end
 	o.Parent = parent
 	return o
 end
-local function corner(o, r) make("UICorner", {CornerRadius = UDim.new(0, r or 10)}, o) return o end
+local function corner(o, r) make("UICorner", {CornerRadius = UDim.new(0, r or 8)}, o) return o end
 
 local guiParent
 pcall(function() guiParent = gethui and gethui() end)
@@ -60,104 +46,76 @@ if not guiParent then
 	local ok, cg = pcall(function() return game:GetService("CoreGui") end)
 	guiParent = (ok and cg) or plr:WaitForChild("PlayerGui")
 end
-local gui = make("ScreenGui", {Name = "SnowBlasterGui", ResetOnSpawn = false, IgnoreGuiInset = true}, nil)
+local gui = make("ScreenGui", {Name = "AutoFireGui", ResetOnSpawn = false}, nil)
 if not pcall(function() gui.Parent = guiParent end) then gui.Parent = plr:WaitForChild("PlayerGui") end
 
--- crosshair (shown while blasting from the button)
-local cross = make("Frame", {
-	Size = UDim2.fromOffset(10, 10), Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
-	BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0, Visible = mobile,
-}, gui)
-corner(cross, 5)
-make("UIStroke", {Color = Color3.new(0, 0, 0), Thickness = 1.5}, cross)
-
 local panel = make("Frame", {
-	Size = UDim2.fromOffset(170, 216), Position = UDim2.new(1, -186, 1, -330),
+	Size = UDim2.fromOffset(130, 176), Position = UDim2.new(1, -330, 1, -300),
 	BackgroundTransparency = 1, Active = true, Draggable = true,
 }, gui)
-
-local blast = corner(make("TextButton", {
-	Size = UDim2.fromOffset(120, 120), Position = UDim2.fromOffset(25, 0),
-	BackgroundColor3 = Color3.fromRGB(120, 190, 255), BackgroundTransparency = 0.15, BorderSizePixel = 0,
-	AutoButtonColor = false, Text = "BLAST", Font = Enum.Font.GothamBlack, TextSize = 22,
+local fire = corner(make("TextButton", {
+	Size = UDim2.fromOffset(110, 110), Position = UDim2.fromOffset(10, 0),
+	BackgroundColor3 = Color3.fromRGB(255, 120, 90), BackgroundTransparency = 0.15, BorderSizePixel = 0,
+	AutoButtonColor = false, Text = "FIRE", Font = Enum.Font.GothamBlack, TextSize = 22,
 	TextColor3 = Color3.new(1, 1, 1),
-}, panel), 60)
-make("UIStroke", {Color = Color3.new(1, 1, 1), Thickness = 3}, blast)
-
-local bigBtn = corner(make("TextButton", {
-	Size = UDim2.fromOffset(170, 40), Position = UDim2.fromOffset(0, 128),
-	BackgroundColor3 = Color3.fromRGB(40, 48, 64), BorderSizePixel = 0,
-	Text = "BIG: OFF", Font = Enum.Font.GothamBold, TextSize = 15, TextColor3 = Color3.new(1, 1, 1),
-}, panel), 8)
-
+}, panel), 55)
+make("UIStroke", {Color = Color3.new(1, 1, 1), Thickness = 3}, fire)
 local minus = corner(make("TextButton", {
-	Size = UDim2.fromOffset(40, 40), Position = UDim2.fromOffset(0, 176),
+	Size = UDim2.fromOffset(36, 40), Position = UDim2.fromOffset(0, 120),
 	BackgroundColor3 = Color3.fromRGB(40, 48, 64), BorderSizePixel = 0,
 	Text = "-", Font = Enum.Font.GothamBold, TextSize = 22, TextColor3 = Color3.new(1, 1, 1),
 }, panel), 8)
-local speedLbl = corner(make("TextLabel", {
-	Size = UDim2.fromOffset(82, 40), Position = UDim2.fromOffset(44, 176),
+local lbl = corner(make("TextLabel", {
+	Size = UDim2.fromOffset(50, 40), Position = UDim2.fromOffset(40, 120),
 	BackgroundColor3 = Color3.fromRGB(24, 30, 42), BorderSizePixel = 0,
-	Text = "", Font = Enum.Font.GothamBold, TextSize = 14, TextColor3 = Color3.new(1, 1, 1),
+	Text = "", Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = Color3.new(1, 1, 1),
 }, panel), 8)
 local plus = corner(make("TextButton", {
-	Size = UDim2.fromOffset(40, 40), Position = UDim2.fromOffset(130, 176),
+	Size = UDim2.fromOffset(36, 40), Position = UDim2.fromOffset(94, 120),
 	BackgroundColor3 = Color3.fromRGB(40, 48, 64), BorderSizePixel = 0,
 	Text = "+", Font = Enum.Font.GothamBold, TextSize = 22, TextColor3 = Color3.new(1, 1, 1),
 }, panel), 8)
 
 local function refresh()
-	speedLbl.Text = SPEED .. "/s"
-	bigBtn.Text = B.big and "BIG: ON" or "BIG: OFF"
-	bigBtn.BackgroundColor3 = B.big and Color3.fromRGB(32, 150, 110) or Color3.fromRGB(40, 48, 64)
-	blast.BackgroundColor3 = B.touchHeld and Color3.fromRGB(60, 140, 230) or Color3.fromRGB(120, 190, 255)
+	lbl.Text = SPEED .. "/s"
+	fire.BackgroundColor3 = A.btnHeld and Color3.fromRGB(220, 70, 50) or Color3.fromRGB(255, 120, 90)
 end
-local function step(dir)
-	local i = table.find(SPEEDS, SPEED) or 3
-	SPEED = SPEEDS[math.clamp(i + dir, 1, #SPEEDS)]
+local function step(d)
+	local i = table.find(SPEEDS, SPEED) or 2
+	SPEED = SPEEDS[math.clamp(i + d, 1, #SPEEDS)]
 	refresh()
 end
 refresh()
 
 local conns = {}
 local function on(sig, fn) conns[#conns + 1] = sig:Connect(fn) end
-on(blast.InputBegan, function(i)
-	if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then
-		B.touchHeld = true cross.Visible = true refresh()
-	end
-end)
-on(blast.InputEnded, function(i)
-	if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then
-		B.touchHeld = false cross.Visible = mobile refresh()
-	end
-end)
-on(bigBtn.Activated, function() B.big = not B.big refresh() end)
+local function isPress(i) return i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 end
+on(fire.InputBegan, function(i) if isPress(i) then A.btnHeld = true refresh() end end)
+on(fire.InputEnded, function(i) if isPress(i) then A.btnHeld = false refresh() end end)
 on(minus.Activated, function() step(-1) end)
 on(plus.Activated, function() step(1) end)
+on(UIS.InputBegan, function(i, gp)
+	if not gp and i.UserInputType == Enum.UserInputType.MouseButton1 then A.mouseHeld = true end
+end)
+on(UIS.InputEnded, function(i)
+	if i.UserInputType == Enum.UserInputType.MouseButton1 then A.mouseHeld = false end
+end)
 
-----------------------------------------------------------------
--- BLASTING: sends SPEED drops per second, spread over frames
-----------------------------------------------------------------
 local owed = 0
 on(RunService.Heartbeat, function(dt)
-	local keyHeld = UIS:IsKeyDown(KEY) and not UIS:GetFocusedTextBox()
-	if not (keyHeld or B.touchHeld) then owed = 0 return end
-	local sh = heldShovel()
-	local snow = plr.Character and plr.Character:FindFirstChild("Snow")
-	if not sh or not snow or snow.Value <= 0 then return end
+	if not (A.mouseHeld or A.btnHeld) then owed = 0 return end
+	local t = weapon()
+	if not t then return end
 	owed = owed + SPEED * dt
-	local n = math.min(math.floor(owed), snow.Value)
-	if n <= 0 then return end
-	owed = owed - n
-	local pos = aimPoint()
-	local big = B.big or UIS:IsKeyDown(Enum.KeyCode.LeftControl)
-	for _ = 1, n do
-		Place:FireServer(sh, pos, big)
+	while owed >= 1 do
+		owed = owed - 1
+		t:Activate()
 	end
 end)
 
-function B.Destroy()
+function A.Destroy()
+	A.mouseHeld, A.btnHeld = false, false
 	for _, c in ipairs(conns) do c:Disconnect() end
 	gui:Destroy()
 end
-print("[SnowBlaster] equip shovel; hold F or the BLAST button")
+print("[AutoFire] equip Snowball/cannon; hold mouse or FIRE")
