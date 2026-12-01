@@ -3,6 +3,7 @@
 	Works with any weapon tool: Snowball, Simple/Mega/Diamond cannon.
 	Equip it, then:
 	  PC:     hold left mouse
+	Shots always go to the dot in the middle of the screen.
 	  Mobile: hold the FIRE button
 	- / + changes shots per second. The server still has the last word:
 	cannons have a server cooldown (~0.57 s), Snowball barely has one.
@@ -118,4 +119,27 @@ function A.Destroy()
 	for _, c in ipairs(conns) do c:Disconnect() end
 	gui:Destroy()
 end
-print("[AutoFire] equip Snowball/cannon; hold mouse or FIRE")
+-- always aim at the middle of the screen (the server asks the client which way to shoot)
+local cam = workspace.CurrentCamera
+game:GetService("ReplicatedStorage"):WaitForChild("GetCameraCFrame").OnClientInvoke = function()
+	local hrp = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+	local vp = cam.ViewportSize
+	local ray = cam:ViewportPointToRay(vp.X / 2, vp.Y / 2)
+	local p = RaycastParams.new()
+	p.FilterDescendantsInstances = {plr.Character}
+	local r = workspace:Raycast(ray.Origin, ray.Direction * 1000, p)
+	local target = r and r.Position or (ray.Origin + ray.Direction * 1000)
+	if not hrp then return ray.Direction end
+	return (target - hrp.Position).Unit
+end
+do local o = guiParent:FindFirstChild("AutoFireCrosshair") if o then o:Destroy() end end
+local crossGui = make("ScreenGui", {Name = "AutoFireCrosshair", ResetOnSpawn = false, IgnoreGuiInset = true}, nil)
+if not pcall(function() crossGui.Parent = guiParent end) then crossGui.Parent = plr:WaitForChild("PlayerGui") end
+local dot = corner(make("Frame", {
+	Size = UDim2.fromOffset(10, 10), Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
+	BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0,
+}, crossGui), 5)
+make("UIStroke", {Color = Color3.new(0, 0, 0), Thickness = 1.5}, dot)
+local oldDestroy = A.Destroy
+A.Destroy = function() oldDestroy() crossGui:Destroy() end
+print("[AutoFire] equip Snowball/cannon; hold mouse or FIRE, aims at screen middle")
