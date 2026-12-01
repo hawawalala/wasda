@@ -1,1 +1,191 @@
+--[[
+	SNOW DIGGER GUI (Deep snow server)
+	Type how much snow you want, press DIG. Fires the shovel's Dig remote in
+	one big batch until that much snow has been added, then stops.
+	Have a shovel equipped or in your backpack.
 
+	AMOUNT = snow to add. All of it is fired in one batch (one frame);
+	anything the server drops gets re-sent.
+	getgenv().SnowDigger.Dig(n) / .Stop() / .Destroy()
+]]
+
+local DEFAULT_AMOUNT = 5000
+local RMIN, RMAX     = 3, 15   -- dig spots this far around you
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local plr = Players.LocalPlayer
+local Dig = game:GetService("ReplicatedStorage"):WaitForChild("Dig")
+
+local ENV = (getgenv and getgenv()) or _G
+if ENV.SnowDigger then pcall(ENV.SnowDigger.Destroy) end
+ENV.SnowDiggerRun = (ENV.SnowDiggerRun or 0) + 1
+ENV.SnowDigRun = 0 -- stops the old dig_snow.lua loop if it's running
+
+local D = {running = false}
+ENV.SnowDigger = D
+
+local function shovel(c)
+	for _, t in ipairs(c:GetChildren()) do if t:IsA("Tool") and t:HasTag("Shovel") then return t end end
+	for _, t in ipairs(plr.Backpack:GetChildren()) do if t:IsA("Tool") and t:HasTag("Shovel") then return t end end
+end
+
+----------------------------------------------------------------
+-- GUI
+----------------------------------------------------------------
+local function make(class, props, parent)
+	local o = Instance.new(class)
+	for k, v in pairs(props) do o[k] = v end
+	o.Parent = parent
+	return o
+end
+local function corner(o, r) make("UICorner", {CornerRadius = UDim.new(0, r or 8)}, o) return o end
+
+local guiParent
+pcall(function() guiParent = gethui and gethui() end)
+if not guiParent then
+	local ok, cg = pcall(function() return game:GetService("CoreGui") end)
+	guiParent = (ok and cg) or plr:WaitForChild("PlayerGui")
+end
+local gui = make("ScreenGui", {Name = "SnowDiggerGui", ResetOnSpawn = false}, nil)
+if not pcall(function() gui.Parent = guiParent end) then gui.Parent = plr:WaitForChild("PlayerGui") end
+
+local panel = corner(make("Frame", {
+	Size = UDim2.fromOffset(250, 158), Position = UDim2.new(0, 24, 0.5, -79),
+	BackgroundColor3 = Color3.fromRGB(16, 22, 32), BorderSizePixel = 0, Active = true, Draggable = true,
+}, gui), 12)
+make("UIStroke", {Color = Color3.fromRGB(170, 215, 255), Thickness = 2}, panel)
+
+make("TextLabel", {
+	Size = UDim2.new(1, -40, 0, 26), Position = UDim2.fromOffset(12, 8), BackgroundTransparency = 1,
+	Text = "SNOW DIGGER", Font = Enum.Font.GothamBold, TextSize = 15,
+	TextColor3 = Color3.new(1, 1, 1), TextXAlignment = Enum.TextXAlignment.Left,
+}, panel)
+local closeBtn = corner(make("TextButton", {
+	Size = UDim2.fromOffset(24, 24), Position = UDim2.new(1, -32, 0, 9),
+	BackgroundColor3 = Color3.fromRGB(160, 46, 70), BorderSizePixel = 0,
+	Text = "X", Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = Color3.new(1, 1, 1),
+}, panel), 6)
+local status = make("TextLabel", {
+	Size = UDim2.new(1, -24, 0, 18), Position = UDim2.fromOffset(12, 32), BackgroundTransparency = 1,
+	Text = "Snow: ?", Font = Enum.Font.Gotham, TextSize = 12,
+	TextColor3 = Color3.fromRGB(160, 175, 190), TextXAlignment = Enum.TextXAlignment.Left,
+}, panel)
+
+local function field(label, y, default)
+	make("TextLabel", {
+		Size = UDim2.fromOffset(80, 30), Position = UDim2.fromOffset(12, y), BackgroundTransparency = 1,
+		Text = label, Font = Enum.Font.GothamBold, TextSize = 13,
+		TextColor3 = Color3.new(1, 1, 1), TextXAlignment = Enum.TextXAlignment.Left,
+	}, panel)
+	return corner(make("TextBox", {
+		Size = UDim2.fromOffset(136, 30), Position = UDim2.fromOffset(102, y),
+		BackgroundColor3 = Color3.fromRGB(34, 44, 60), BorderSizePixel = 0, ClearTextOnFocus = false,
+		Text = tostring(default), PlaceholderText = "number", Font = Enum.Font.GothamBold, TextSize = 14,
+		TextColor3 = Color3.new(1, 1, 1),
+	}, panel), 6)
+end
+local amountBox = field("AMOUNT", 58, DEFAULT_AMOUNT)
+
+local digBtn = corner(make("TextButton", {
+	Size = UDim2.fromOffset(226, 44), Position = UDim2.fromOffset(12, 102),
+	BackgroundColor3 = Color3.fromRGB(32, 150, 110), BorderSizePixel = 0,
+	Text = "DIG", Font = Enum.Font.GothamBold, TextSize = 16, TextColor3 = Color3.new(1, 1, 1),
+}, panel), 8)
+
+local function num(box, fallback)
+	local n = tonumber((box.Text:gsub("[^%d]", "")))
+	if not n or n < 1 then n = fallback end
+	box.Text = tostring(n)
+	return math.floor(n)
+end
+
+local function refresh()
+	digBtn.Text = D.running and "STOP" or "DIG"
+	digBtn.BackgroundColor3 = D.running and Color3.fromRGB(160, 46, 70) or Color3.fromRGB(32, 150, 110)
+end
+
+----------------------------------------------------------------
+-- DIGGING
+----------------------------------------------------------------
+function D.Stop()
+	D.running = false
+	refresh()
+end
+
+function D.Dig(amount)
+	if D.running then return end
+	amount = amount or num(amountBox, DEFAULT_AMOUNT)
+	local c = plr.Character
+	local snow = c and c:FindFirstChild("Snow")
+	if not snow then status.Text = "No character / Snow value" return end
+	if not shovel(c) then status.Text = "You need a shovel" return end
+
+	D.running = true
+	refresh()
+	local start = snow.Value
+	local sent, lastVal, lastChange = 0, snow.Value, os.clock()
+	task.spawn(function()
+		while D.running do
+			c = plr.Character
+			local hrp = c and c:FindFirstChild("HumanoidRootPart")
+			local sh = c and shovel(c)
+			snow = c and c:FindFirstChild("Snow")
+			if hrp and sh and snow then
+				local got = snow.Value - start
+				status.Text = ("Digging... +%d / %d  (snow %d)"):format(got, amount, snow.Value)
+				if got >= amount then break end
+				-- don't overshoot: only send what's still missing (server count lags a bit)
+				local need = amount - math.max(got, sent)
+				if snow.Value ~= lastVal then lastVal, lastChange = snow.Value, os.clock() end
+				if need <= 0 then
+					-- the server works through the queue (~650 digs/s); only re-send if it has
+					-- gone quiet for 2 s and some digs were really lost
+					if os.clock() - lastChange > 2 and sent > got then sent = got end
+				else
+					local p = RaycastParams.new()
+					p.FilterDescendantsInstances = {c}
+					for _ = 1, need do -- whole amount in one batch
+						local a, d = math.random() * math.pi * 2, RMIN + math.random() * (RMAX - RMIN)
+						local r = workspace:Raycast(hrp.Position + Vector3.new(math.cos(a) * d, 6, math.sin(a) * d), Vector3.new(0, -80, 0), p)
+						if r then
+							Dig:FireServer(sh, r.Position, r.Instance)
+							sent = sent + 1
+						end
+					end
+					lastChange = os.clock()
+				end
+			end
+			RunService.Heartbeat:Wait()
+		end
+		task.wait(0.5)
+		local s = plr.Character and plr.Character:FindFirstChild("Snow")
+		if s then status.Text = ("Done: +%d  (snow %d)"):format(s.Value - start, s.Value) end
+		D.running = false
+		refresh()
+	end)
+end
+
+digBtn.MouseButton1Click:Connect(function()
+	if D.running then D.Stop() else D.Dig() end
+end)
+
+local alive = true
+task.spawn(function()
+	while alive do
+		if not D.running then
+			local s = plr.Character and plr.Character:FindFirstChild("Snow")
+			status.Text = "Snow: " .. (s and s.Value or "?")
+		end
+		task.wait(0.5)
+	end
+end)
+
+function D.Destroy()
+	D.running = false
+	alive = false
+	gui:Destroy()
+end
+closeBtn.MouseButton1Click:Connect(D.Destroy)
+
+print("[SnowDigger] loaded")
